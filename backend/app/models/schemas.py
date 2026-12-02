@@ -4,7 +4,7 @@ Place this file at: app/models/schemas.py
 """
 
 from pydantic import BaseModel, Field
-from typing import List, Optional, Literal
+from typing import Any, Dict, List, Optional, Literal
 
 
 # ---------- CHATBOT (Citizen Fraud Shield) ----------
@@ -36,9 +36,11 @@ class ScamSessionRequest(BaseModel):
 class ScamSessionResponse(BaseModel):
     is_scam_session: bool
     confidence: float = Field(..., ge=0, le=1)
-    scam_type: Optional[str] = None  # e.g. "digital_arrest", "otp_fraud", "investment_scam"
+    scam_type: Optional[str] = None  # e.g. "digital_arrest", "otp_fraud", "impersonation_scam", "investment_scam"
     matched_patterns: List[str]
     alert_priority: Literal["low", "medium", "high", "critical"]
+    explanation: str = ""
+    recommended_action: str = ""
 
 
 # ---------- CURRENCY (Counterfeit Detection) ----------
@@ -69,6 +71,7 @@ class GraphNode(BaseModel):
     id: str
     type: str  # "phone" | "device" | "account" | "upi" | "report"
     label: str
+    meta: Optional[Dict[str, Any]] = None
 
 
 class GraphEdge(BaseModel):

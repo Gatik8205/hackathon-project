@@ -23,9 +23,9 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${fraunces.variable} ${inter.variable}`}>
-      <body className="font-body flex min-h-screen">
+      <body className="font-body flex flex-col md:flex-row min-h-screen">
         <Sidebar />
-        <main className="flex-1 bg-cream min-h-screen">{children}</main>
+        <main className="flex-1 bg-cream min-h-screen min-w-0">{children}</main>
       </body>
     </html>
   )

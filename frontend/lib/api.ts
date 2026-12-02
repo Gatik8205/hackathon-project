@@ -28,6 +28,8 @@ export interface ScamSessionResponse {
   scam_type: string | null
   matched_patterns: string[]
   alert_priority: 'low' | 'medium' | 'high' | 'critical'
+  explanation?: string
+  recommended_action?: string
 }
 
 export interface CurrencyVerifyResponse {
@@ -42,6 +44,7 @@ export interface GraphNode {
   id: string
   type: string
   label: string
+  meta?: Record<string, unknown> | null
 }
 
 export interface GraphEdge {
@@ -104,6 +107,20 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(reports),
+    })
+    return handleResponse(res)
+  },
+
+  async seedFraudNetwork(): Promise<{ status: string; ingested: number }> {
+    const res = await fetch(`${API_BASE}/graph/seed`, {
+      method: 'POST',
+    })
+    return handleResponse(res)
+  },
+
+  async resetFraudNetwork(): Promise<{ status: string }> {
+    const res = await fetch(`${API_BASE}/graph/reset`, {
+      method: 'POST',
     })
     return handleResponse(res)
   },

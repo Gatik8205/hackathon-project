@@ -3,15 +3,17 @@ export function PageHeader({
   title,
   description,
 }: {
-  eyebrow: string
+  eyebrow?: string
   title: string
   description: string
 }) {
   return (
     <div className="border-b border-navy/10 px-10 py-8 bg-cream">
-      <p className="text-xs tracking-[0.14em] uppercase text-brass-dark font-semibold mb-2">
-        {eyebrow}
-      </p>
+      {eyebrow && (
+        <p className="text-xs tracking-[0.14em] uppercase text-brass-dark font-semibold mb-2">
+          {eyebrow}
+        </p>
+      )}
       <h1 className="font-display text-3xl text-navy tracking-tight mb-2">{title}</h1>
       <p className="text-navy/60 max-w-2xl leading-relaxed">{description}</p>
     </div>

@@ -4,14 +4,16 @@ Place at: app/services/graph_service.py
 
 Builds a graph linking fraud reports via shared phone numbers, device IDs,
 bank accounts, and UPI IDs, then detects connected clusters as suspected
-fraud rings. Uses in-memory networkx graph for hackathon simplicity —
-swap for a persistent store (Neo4j) later if needed.
+fraud rings. Uses an in-memory networkx graph persisted to a local JSON file
+so reports survive backend restarts/reloads.
 """
 
-import networkx as nx
-import uuid
+import json
+import re
+from pathlib import Path
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+import networkx as nx
 from app.models.schemas import (
     FraudReportIngest,
     FraudNetworkResponse,
@@ -19,15 +21,41 @@ from app.models.schemas import (
     GraphEdge,
 )
 
-# In-memory graph — resets on restart. Fine for demo; replace with DB-backed
-# storage for production.
 _graph = nx.Graph()
+_records: Dict[str, Dict[str, Any]] = {}
 _auto_report_counter = 0
+_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+_SAMPLE_DATA_PATH = _DATA_DIR / "sample_fraud_reports.json"
+_RUNTIME_DATA_PATH = _DATA_DIR / "runtime_fraud_reports.json"
 
 
-def ingest_report(report: FraudReportIngest) -> None:
+def _normalize_node_key(id_type: str, value: str) -> str:
+    cleaned = value.strip()
+    if id_type == "phone":
+        digits = re.sub(r"[\s\-()]", "", cleaned)
+        if digits.startswith("+91") and len(digits) == 13:
+            digits = digits[3:]
+        elif digits.startswith("91") and len(digits) == 12:
+            digits = digits[2:]
+        return digits
+    return cleaned
+
+
+def _add_report_to_graph(report: FraudReportIngest, extra_meta: Optional[Dict[str, Any]] = None) -> None:
     report_node = f"report:{report.report_id}"
-    _graph.add_node(report_node, type="report", label=f"Report {report.report_id}")
+    meta: Dict[str, Any] = {}
+    if report.complaint_text:
+        meta["complaint_text"] = report.complaint_text
+    if report.location:
+        meta["location"] = report.location
+    if report.amount_lost is not None:
+        meta["amount_lost"] = report.amount_lost
+    if report.date:
+        meta["date"] = report.date
+    if extra_meta:
+        meta.update({k: v for k, v in extra_meta.items() if v is not None})
+
+    _graph.add_node(report_node, type="report", label=f"Report {report.report_id}", meta=meta or None)
 
     identifiers = {
         "phone": report.phone_number,
@@ -37,15 +65,72 @@ def ingest_report(report: FraudReportIngest) -> None:
     }
 
     for id_type, value in identifiers.items():
-        if value:
-            node_id = f"{id_type}:{value}"
-            _graph.add_node(node_id, type=id_type, label=value)
+        cleaned = value.strip() if isinstance(value, str) else ""
+        if cleaned:
+            node_id = f"{id_type}:{_normalize_node_key(id_type, cleaned)}"
+            if not _graph.has_node(node_id):
+                _graph.add_node(node_id, type=id_type, label=cleaned, meta=None)
             _graph.add_edge(report_node, node_id, relation=f"has_{id_type}")
+
+
+def _save_runtime_records() -> None:
+    _RUNTIME_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = _RUNTIME_DATA_PATH.with_suffix(".json.tmp")
+    with tmp_path.open("w", encoding="utf-8") as f:
+        json.dump(list(_records.values()), f, indent=2)
+    tmp_path.replace(_RUNTIME_DATA_PATH)
+
+
+def _load_runtime_records() -> None:
+    global _auto_report_counter
+    if not _RUNTIME_DATA_PATH.exists():
+        return
+    try:
+        with _RUNTIME_DATA_PATH.open("r", encoding="utf-8") as f:
+            items = json.load(f)
+    except Exception:
+        return
+    if not isinstance(items, list):
+        return
+
+    max_auto = 0
+    for item in items:
+        if not isinstance(item, dict) or "report" not in item:
+            continue
+        report = FraudReportIngest(**item["report"])
+        extra_meta = item.get("extra_meta")
+        _records[report.report_id] = {"report": report.model_dump(), "extra_meta": extra_meta}
+        _add_report_to_graph(report, extra_meta=extra_meta)
+        m = re.fullmatch(r"AUTO(\d+)", report.report_id)
+        if m:
+            max_auto = max(max_auto, int(m.group(1)))
+    _auto_report_counter = max_auto
+
+
+def ingest_report(report: FraudReportIngest, extra_meta: Optional[Dict[str, Any]] = None, persist: bool = True) -> None:
+    _add_report_to_graph(report, extra_meta=extra_meta)
+    _records[report.report_id] = {
+        "report": report.model_dump(),
+        "extra_meta": extra_meta,
+    }
+    if persist:
+        _save_runtime_records()
 
 
 def ingest_batch(reports: List[FraudReportIngest]) -> None:
     for r in reports:
-        ingest_report(r)
+        ingest_report(r, persist=False)
+    if reports:
+        _save_runtime_records()
+
+
+def load_sample_reports() -> int:
+    """Ingest bundled sample fraud reports into the graph."""
+    with _SAMPLE_DATA_PATH.open("r", encoding="utf-8") as f:
+        raw_reports = json.load(f)
+    reports = [FraudReportIngest(**item) for item in raw_reports]
+    ingest_batch(reports)
+    return len(reports)
 
 
 def auto_ingest_from_detection(
@@ -68,7 +153,8 @@ def auto_ingest_from_detection(
     """
     global _auto_report_counter
 
-    if not phone_number:
+    cleaned_phone = phone_number.strip() if isinstance(phone_number, str) else ""
+    if not cleaned_phone:
         return None
 
     _auto_report_counter += 1
@@ -76,17 +162,28 @@ def auto_ingest_from_detection(
 
     report = FraudReportIngest(
         report_id=report_id,
-        phone_number=phone_number,
+        phone_number=cleaned_phone,
         complaint_text=complaint_text or f"Auto-detected via {source}" + (f" ({scam_type})" if scam_type else ""),
         date=datetime.now(timezone.utc).isoformat(),
     )
-    ingest_report(report)
+    ingest_report(
+        report,
+        extra_meta={
+            "source": source,
+            "scam_type": scam_type,
+        },
+    )
     return report_id
 
 
 def get_network() -> FraudNetworkResponse:
     nodes = [
-        GraphNode(id=n, type=data.get("type", "unknown"), label=data.get("label", n))
+        GraphNode(
+            id=n,
+            type=data.get("type", "unknown"),
+            label=data.get("label", n),
+            meta=data.get("meta"),
+        )
         for n, data in _graph.nodes(data=True)
     ]
     edges = [
@@ -113,6 +210,13 @@ def get_network() -> FraudNetworkResponse:
 
 
 def reset_graph() -> None:
-    """Utility for demo resets between test runs."""
-    global _graph
+    """Clear the graph and persisted runtime reports."""
+    global _graph, _records, _auto_report_counter
     _graph = nx.Graph()
+    _records = {}
+    _auto_report_counter = 0
+    if _RUNTIME_DATA_PATH.exists():
+        _RUNTIME_DATA_PATH.unlink()
+
+
+_load_runtime_records()

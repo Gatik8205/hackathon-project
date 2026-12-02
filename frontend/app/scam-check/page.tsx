@@ -1,9 +1,37 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Loader2, ShieldAlert, AlertTriangle } from 'lucide-react'
 import { PageHeader, Card, PriorityBadge, ConfidenceBar } from '@/components/ui'
 import { api, ScamSessionResponse } from '@/lib/api'
+
+const PRESETS = [
+  {
+    label: 'CBI Digital Arrest',
+    transcript:
+      'Caller: I am Inspector Sharma from CBI. Your Aadhaar is linked to money laundering. Stay on this video call, do not disconnect or tell anyone, and transfer 5 lakh rupees to this verification account.',
+    claimedIdentity: 'CBI officer',
+    callerNumber: '+91-9876500010',
+    videoCall: true,
+  },
+  {
+    label: 'Emergency Impersonation',
+    transcript:
+      'A person called my mom saying that I met with an accident and asking her to tell him my phone password and banking password.',
+    claimedIdentity: 'Stranger',
+    callerNumber: '9946578305',
+    videoCall: false,
+  },
+  {
+    label: 'Routine Hospital Call',
+    transcript:
+      'Good afternoon, this is a reminder call from City Hospital about your appointment scheduled for tomorrow at 10 AM with Dr. Mehta.',
+    claimedIdentity: '',
+    callerNumber: '',
+    videoCall: false,
+  },
+]
 
 export default function ScamCheckPage() {
   const [transcript, setTranscript] = useState('')
@@ -12,28 +40,37 @@ export default function ScamCheckPage() {
   const [videoCall, setVideoCall] = useState(false)
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<ScamSessionResponse | null>(null)
+  const [submittedCallerNumber, setSubmittedCallerNumber] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!transcript.trim()) return
+    const trimmedNumber = callerNumber.trim()
     setLoading(true)
     setError(null)
     setResult(null)
+    setSubmittedCallerNumber('')
     try {
       const res = await api.detectScamSession({
-        transcript,
-        claimed_identity: claimedIdentity || undefined,
-        caller_number: callerNumber || undefined,
+        transcript: transcript.trim(),
+        claimed_identity: claimedIdentity.trim() || undefined,
+        caller_number: trimmedNumber || undefined,
         video_call: videoCall,
       })
       setResult(res)
+      setSubmittedCallerNumber(trimmedNumber)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
     } finally {
       setLoading(false)
     }
   }
+
+  const displayScamType =
+    result?.scam_type && result.scam_type.trim().toLowerCase() !== 'null'
+      ? result.scam_type.replace(/_/g, ' ')
+      : null
 
   return (
     <div>
@@ -44,6 +81,29 @@ export default function ScamCheckPage() {
       />
 
       <div className="px-10 py-8 max-w-3xl">
+        <div className="flex items-center gap-2 flex-wrap mb-4">
+          <span className="text-xs uppercase tracking-wide text-navy/40 font-semibold">
+            Try example:
+          </span>
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setTranscript(preset.transcript)
+                setClaimedIdentity(preset.claimedIdentity)
+                setCallerNumber(preset.callerNumber)
+                setVideoCall(preset.videoCall)
+                setResult(null)
+                setError(null)
+              }}
+              className="text-xs px-2.5 py-1 rounded-sm border border-navy/15 bg-white hover:border-brass text-navy/70 hover:text-navy transition-colors"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
         <form onSubmit={handleSubmit} className="mb-6 space-y-4">
           <div>
             <label className="block text-xs uppercase tracking-wide text-navy/50 font-semibold mb-1.5">
@@ -138,19 +198,26 @@ export default function ScamCheckPage() {
               </div>
             </div>
 
-            {result.scam_type && (
+            {displayScamType && (
               <div className="mb-5">
                 <p className="text-xs uppercase tracking-wide text-navy/50 font-semibold mb-1">
                   Scam type
                 </p>
-                <p className="text-sm text-navy font-medium capitalize">
-                  {result.scam_type.replace(/_/g, ' ')}
+                <p className="text-sm text-navy font-medium capitalize">{displayScamType}</p>
+              </div>
+            )}
+
+            {result.explanation && (
+              <div className="mb-5">
+                <p className="text-xs uppercase tracking-wide text-navy/50 font-semibold mb-1.5">
+                  Explanation
                 </p>
+                <p className="text-sm leading-relaxed text-navy/80">{result.explanation}</p>
               </div>
             )}
 
             {result.matched_patterns.length > 0 && (
-              <div>
+              <div className="mb-5">
                 <p className="text-xs uppercase tracking-wide text-navy/50 font-semibold mb-2">
                   Matched patterns
                 </p>
@@ -161,6 +228,25 @@ export default function ScamCheckPage() {
                     </li>
                   ))}
                 </ul>
+              </div>
+            )}
+
+            {result.recommended_action && (
+              <div className="p-4 rounded-sm bg-navy/5">
+                <p className="mb-1.5 text-xs font-semibold tracking-wide uppercase text-navy/50">
+                  Recommended action
+                </p>
+                <p className="text-sm font-medium text-navy">{result.recommended_action}</p>
+              </div>
+            )}
+
+            {result.is_scam_session && submittedCallerNumber && (
+              <div className="mt-5 pt-4 border-t border-navy/10 text-xs text-navy/60">
+                Caller number <span className="font-medium text-navy">{submittedCallerNumber}</span> was logged to the{' '}
+                <Link href="/fraud-network" className="text-brass underline hover:text-navy">
+                  Fraud Network Intelligence
+                </Link>{' '}
+                graph.
               </div>
             )}
           </Card>

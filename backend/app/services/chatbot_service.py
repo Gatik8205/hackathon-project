@@ -8,10 +8,13 @@ scam, returns a structured verdict with red flags and advice.
 
 import os
 import json
+import logging
 from groq import Groq
 from app.models.schemas import ChatbotAssessRequest, ChatbotAssessResponse
 from app.services import graph_service
+from app.services.llm_utils import clean_str_list, normalize_confidence, strip_json_fences
 
+logger = logging.getLogger(__name__)
 client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
 MODEL = "openai/gpt-oss-20b"
@@ -24,8 +27,12 @@ SCAM PATTERNS TO DETECT (verdict should lean scam only if these specific element
   citizen is under investigation or has committed a crime, and combines this with at least one of:
   demanding continuous video call presence, demanding secrecy/isolation from family, or demanding
   money transfer to "verify innocence," pay a "fine," or avoid arrest.
-- OTP / UPI fraud: caller or message asks the citizen to SHARE an OTP, PIN, CVV, or full card number,
-  or asks them to install a remote-access app, under pretext of a refund/KYC/verification.
+- OTP / UPI / credential fraud: caller or message asks the citizen to SHARE an OTP, PIN, CVV,
+  banking password, phone password, or full card number, or asks them to install a remote-access app,
+  under pretext of a refund, KYC, verification, or emergency.
+- Emergency / relative-in-trouble impersonation: caller claims a relative or friend met with an
+  accident, was arrested, or is in urgent trouble and asks for money transfer, phone/banking
+  passwords, or debit/credit card PINs.
 - Investment / task-based scams: promises of guaranteed high returns, asks for upfront payment to
   "unlock" earnings, or pressure to invest secretly and quickly.
 - Fake courier/parcel scams: claims of illegal items in a parcel under the citizen's name, combined
@@ -84,7 +91,7 @@ Assess this for fraud risk and respond with the JSON object only."""
             response_format={"type": "json_object"},
             temperature=0.2,
         )
-        raw_text = response.choices[0].message.content.strip()
+        raw_text = strip_json_fences(response.choices[0].message.content or "")
         data = json.loads(raw_text)
     except json.JSONDecodeError:
         data = {
@@ -111,19 +118,40 @@ Assess this for fraud risk and respond with the JSON object only."""
             "service_unavailable": True,
         }
 
-    result = ChatbotAssessResponse(**{k: v for k, v in data.items() if k != "service_unavailable"})
+    raw_verdict = str(data.get("verdict", "possibly_scam")).lower().strip()
+    verdict = raw_verdict if raw_verdict in {"likely_scam", "possibly_scam", "likely_safe"} else "possibly_scam"
+    confidence = normalize_confidence(data.get("confidence"), default=0.5)
+    red_flags = clean_str_list(data.get("red_flags"))
+    advice = str(data.get("advice") or "").strip() or (
+        "Exercise caution and never share OTPs, PINs, passwords, or transfer money without independent verification."
+        if verdict != "likely_safe"
+        else "This appears to be a routine interaction with no clear fraud indicators."
+    )
+    recommended_action = str(data.get("recommended_action") or "").strip() or (
+        "Do not share credentials or send money. Report suspicious activity at cybercrime.gov.in or call 1930."
+        if verdict != "likely_safe"
+        else "No action needed."
+    )
+
+    result = ChatbotAssessResponse(
+        verdict=verdict,
+        confidence=confidence,
+        red_flags=red_flags,
+        advice=advice,
+        recommended_action=recommended_action,
+    )
 
     # Wire this detection into the fraud network graph if it's flagged as a
     # scam and we have a phone number to link it on. Never let this block
     # or fail the citizen-facing response.
-    if result.verdict in ("likely_scam", "possibly_scam") and request.phone_number:
+    if result.verdict in ("likely_scam", "possibly_scam") and request.phone_number and request.phone_number.strip():
         try:
             graph_service.auto_ingest_from_detection(
-                phone_number=request.phone_number,
+                phone_number=request.phone_number.strip(),
                 source="citizen_fraud_shield",
                 complaint_text=request.message,
             )
-        except Exception:
-            pass  # graph ingestion is best-effort, should never break the main response
+        except Exception as e:
+            logger.warning("Failed to auto-ingest chatbot assessment into fraud graph: %s", e)
 
     return result

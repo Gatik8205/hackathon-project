@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Loader2, Upload, AlertTriangle, CheckCircle2, XCircle } from 'lucide-react'
 import { PageHeader, Card, ConfidenceBar } from '@/components/ui'
 import { api, CurrencyVerifyResponse } from '@/lib/api'
@@ -12,6 +12,12 @@ export default function CurrencyCheckPage() {
   const [result, setResult] = useState<CurrencyVerifyResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview)
+    }
+  }, [preview])
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
@@ -48,10 +54,10 @@ export default function CurrencyCheckPage() {
       <div className="px-10 py-8 max-w-3xl">
         <Card className="mb-6 border-brass/40 bg-brass/5">
           <p className="text-xs text-navy/60 leading-relaxed">
-            <strong className="text-navy">Proof of concept:</strong> this check uses lightweight
-            image-quality heuristics, not a model trained on labeled genuine/counterfeit note
-            datasets. Treat results as indicative only — always verify through official banking
-            channels for anything conclusive.
+            <strong className="text-navy">Proof of concept:</strong> powered by a MobileNetV2
+            classifier trained on a small dataset (133 real / 132 partly-synthetic fake images).
+            Treat results as indicative only — always verify through official banking channels for
+            anything conclusive.
           </p>
         </Card>
 

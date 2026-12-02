@@ -27,7 +27,22 @@ def network():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/seed")
+def seed():
+    try:
+        ingested = graph_service.load_sample_reports()
+        return {"status": "ok", "ingested": ingested}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/reset")
 def reset():
     graph_service.reset_graph()
     return {"status": "reset"}
+
+
+@router.post("/seed")
+def seed():
+    count = graph_service.load_sample_reports()
+    return {"status": "seeded", "ingested": count}
